@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Top-level base: composes the namespace + both component bases.
+# Overlays reference this file as their base.
+resources:
+  - namespace.yaml
+  - mongodb/
+  - antmedia/

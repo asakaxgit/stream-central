@@ -1,0 +1,51 @@
+# ── Horizontal Pod Autoscaler ─────────────────────────────────────────────────
+# Requires Metrics Server to be running in the cluster (installed by Pulumi).
+# Scale out when average CPU across AMS pods exceeds 60 %.
+#
+# Overlay patches can adjust minReplicas / maxReplicas per environment.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: antmedia
+  namespace: antmedia
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: antmedia
+
+  # Base values — overlays set environment-specific bounds.
+  minReplicas: 2
+  maxReplicas: 6
+
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type:               AverageUtilization
+          averageUtilization: 60   # scale out at 60 % average CPU
+
+    # Optional: also scale on memory.  Comment out if you prefer CPU-only.
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type:               AverageUtilization
+          averageUtilization: 70
+
+  behavior:
+    # Scale up aggressively — new streams shouldn't wait long for capacity.
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type:          Pods
+          value:         2
+          periodSeconds: 60
+    # Scale down conservatively — avoid dropping streams.
+    scaleDown:
+      stabilizationWindowSeconds: 300   # wait 5 min before scaling down
+      policies:
+        - type:          Pods
+          value:         1
+          periodSeconds: 120

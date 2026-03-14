@@ -1,0 +1,69 @@
+# ── On-demand test stream Job ─────────────────────────────────────────────────
+# Pushes a single timed test stream, then exits cleanly.
+# Use this for:
+#   • smoke tests after a deployment ("does AMS accept RTMP ingestion?")
+#   • CI pipelines that need a live stream to be present
+#   • quick manual checks without touching the always-on Deployment
+#
+# Trigger a fresh run:
+#   kubectl create job test-stream-$(date +%s) \
+#     --from=job/test-stream-ondemand -n antmedia
+#
+# Or delete + reapply this file to re-trigger via GitOps.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-stream-ondemand
+  labels:
+    app: test-streamer
+spec:
+  # Do not restart on failure — let the Job fail visibly so CI can catch it.
+  backoffLimit: 2
+
+  # Auto-delete Job + pods 1 hour after completion (success or failure).
+  ttlSecondsAfterFinished: 3600
+
+  template:
+    spec:
+      restartPolicy: Never
+
+      containers:
+        - name: stream
+          image: jrottenberg/ffmpeg:6.1-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              TARGET="${AMS_RTMP_URL}/${STREAM_ID}"
+              echo "==> Job test stream: ${TARGET} for ${STREAM_DURATION}s"
+              ffmpeg -re \
+                -f lavfi -i "smptehdbars=size=1280x720:rate=30" \
+                -f lavfi -i "sine=frequency=1000:sample_rate=44100" \
+                -c:v libx264 -preset veryfast -tune zerolatency \
+                -b:v 2000k -maxrate 2500k -bufsize 4000k \
+                -g 60 -keyint_min 60 \
+                -c:a aac -b:a 128k -ar 44100 \
+                -t "${STREAM_DURATION}" \
+                -f flv "${TARGET}"
+              echo "==> Stream finished successfully."
+          env:
+            - name: AMS_RTMP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-rtmp-url
+            - name: STREAM_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: stream-job-id
+            # Duration in seconds — override via a patch in your overlay.
+            - name: STREAM_DURATION
+              value: "60"
+          resources:
+            requests:
+              cpu:    "200m"
+              memory: "96Mi"
+            limits:
+              cpu:    "800m"
+              memory: "256Mi"

@@ -1,0 +1,52 @@
+name: antmedia-lke
+runtime: nodejs
+description: >
+  Provisions an LKE cluster on Linode, installs the Metrics Server (required for
+  HPA), and bootstraps Argo CD pointed at the stream-central repository.
+
+# Stack config keys (override per stack with `pulumi config set <key> <value>`)
+config:
+  # Linode region slug — run `linode-cli regions list` to see options
+  region:
+    default: us-southeast       # Atlanta; good for East-Coast / EU latency
+
+  # LKE Kubernetes version — run `linode-cli lke versions-list` to see options
+  k8sVersion:
+    default: "1.31"
+
+  # Linode instance type for worker nodes
+  # g6-standard-4  = 4 vCPU / 8 GB  (~$48/mo each)
+  # g6-standard-6  = 6 vCPU / 16 GB (~$96/mo each)
+  nodeType:
+    default: g6-standard-4
+
+  # Static node count (autoscaler min/max are set separately in index.ts)
+  nodeCount:
+    default: 3
+
+  # Set to false to skip Argo CD installation
+  installArgoCD:
+    default: true
+
+  # Set to false if your LKE version already bundles metrics-server
+  installMetricsServer:
+    default: true
+
+  # Argo CD Helm chart version — https://github.com/argoproj/argo-helm/releases
+  argoCDVersion:
+    default: "7.7.3"
+
+  # Metrics Server Helm chart version — https://github.com/kubernetes-sigs/metrics-server
+  metricsServerVersion:
+    default: "3.12.1"
+
+  # GitOps repo Argo CD watches (this project: stream-central)
+  gitopsRepo:
+    default: "https://github.com/asakaxgit/stream-central"
+
+  gitopsBranch:
+    default: main
+
+  # Path inside the GitOps repo (monorepo: gitops/overlays/...)
+  gitopsPath:
+    default: "gitops/overlays/linode-prod"

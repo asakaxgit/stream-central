@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-streamer-config
+data:
+  # ── Internal cluster endpoints ─────────────────────────────────────────────
+  # These work when the test-streamer pod runs inside the same cluster/namespace.
+  # Override via an overlay patch if your namespace differs.
+  ams-rtmp-url: "rtmp://antmedia.antmedia.svc.cluster.local:1935/LiveApp"
+  ams-srt-url:  "srt://antmedia.antmedia.svc.cluster.local:4200"
+  ams-http-url: "http://antmedia.antmedia.svc.cluster.local:5080"
+
+  # ── Stream IDs ─────────────────────────────────────────────────────────────
+  # These become the stream keys in AMS.  After pushing, view/play at:
+  #   HLS:    http://<AMS_HOST>:5080/LiveApp/streams/<stream-id>.m3u8
+  #   DASH:   http://<AMS_HOST>:5080/LiveApp/streams/<stream-id>.mpd
+  #   WebRTC: https://<AMS_HOST>:5443/LiveApp/play.html?id=<stream-id>
+  #   RTMP pull: rtmp://<AMS_HOST>:1935/LiveApp/<stream-id>
+  stream-bars-id:   "test-bars-720p"
+  stream-motion-id: "test-motion-1080p"
+  stream-low-id:    "test-low-360p"
+  stream-job-id:    "test-job-ondemand"
+  stream-ts-id:     "test-ts-udp"
+  stream-hls-id:    "test-hls-source"
+
+  # ── UDP TS port ────────────────────────────────────────────────────────────
+  # AMS Enterprise can receive MPEG-TS over UDP on this port.
+  # Enable in AMS admin: Settings → UDP Receive Port (default varies; 4950 common).
+  # Must also be exposed in antmedia-service.yaml as a UDP port.
+  ams-ts-udp-port: "4950"
+
+  # Full UDP TS target URL used by hls-test-source tee output (and deployment ts-udp container).
+  # pkt_size=1316 = 7 × 188-byte TS packets, fits in one standard UDP frame.
+  ams-ts-udp-url: "udp://antmedia.antmedia.svc.cluster.local:4950?pkt_size=1316"
+
+  # ── HLS / LL-HLS pull server ──────────────────────────────────────────────
+  # Internal base URL of the test-source Deployment (see test-source.yaml).
+  # Standard HLS : <hls-server-url>/hls/stream.m3u8    (MPEG-TS, 2s segments)
+  # Low-Latency  : <hls-server-url>/llhls/stream.m3u8  (fMP4, 1s/300ms parts)
+  hls-server-url:   "http://test-service.antmedia.svc.cluster.local"
+  llhls-server-url: "http://test-service.antmedia.svc.cluster.local"
+
+  # Stream IDs used when registering each path as an AMS streamSource
+  stream-hls-pull-id:   "test-hls-pull"
+  stream-llhls-pull-id: "test-llhls-pull"

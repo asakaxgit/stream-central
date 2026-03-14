@@ -1,0 +1,5 @@
+# Doppler CLI config for this repo (stream-central).
+# Run `doppler setup` once to link; use the same project/config as in the Doppler dashboard.
+setup:
+  project: stream-central
+  config: dev   # dev | stg | prd

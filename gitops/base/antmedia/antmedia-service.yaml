@@ -1,0 +1,60 @@
+---
+# ── TCP Service (HTTP / HTTPS / RTMP) ─────────────────────────────────────────
+# Creates a Linode NodeBalancer automatically via the cloud controller manager.
+# One NodeBalancer is shared across all TCP ports listed here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: antmedia
+  namespace: antmedia
+  labels:
+    app: antmedia
+  annotations:
+    # Keep the NodeBalancer alive even if there are temporarily 0 ready endpoints.
+    service.beta.kubernetes.io/linode-loadbalancer-throttle: "10"
+    # Use "roundrobin" or "leastconn" depending on your traffic pattern.
+    service.beta.kubernetes.io/linode-loadbalancer-default-protocol: tcp
+spec:
+  type: LoadBalancer
+  selector:
+    app: antmedia
+  ports:
+    - name: http
+      port: 5080
+      targetPort: 5080
+      protocol: TCP
+    - name: https
+      port: 5443
+      targetPort: 5443
+      protocol: TCP
+    - name: rtmp
+      port: 1935
+      targetPort: 1935
+      protocol: TCP
+
+---
+# ── UDP Service (WebRTC ICE) ──────────────────────────────────────────────────
+# Kubernetes Services cannot express port ranges, so this covers a representative
+# WebRTC ICE port.  For full WebRTC relay without HostNetwork, consider:
+#   1. Using a TURN server (coturn) with a small fixed port range.
+#   2. Enabling HostNetwork mode in the Deployment (pods bind to node IPs directly).
+#   3. Using a UDP NodeBalancer with a fixed port, configured in AMS settings.
+#
+# Uncomment and configure to match your AMS WebRTC port settings.
+#
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: antmedia-webrtc-udp
+#   namespace: antmedia
+#   annotations:
+#     service.beta.kubernetes.io/linode-loadbalancer-default-protocol: udp
+# spec:
+#   type: LoadBalancer
+#   selector:
+#     app: antmedia
+#   ports:
+#     - name: webrtc-udp
+#       port: 50000
+#       targetPort: 50000
+#       protocol: UDP

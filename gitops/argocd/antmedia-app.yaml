@@ -1,0 +1,74 @@
+# ── Argo CD Application manifest ─────────────────────────────────────────────
+# This is the standalone YAML equivalent of the Application created by Pulumi
+# in index.ts.  Use whichever fits your workflow:
+#
+#   Option A (recommended): Let Pulumi create it (index.ts) — cluster bootstraps
+#                           in a single `pulumi up`.
+#   Option B: Apply this file manually after Argo CD is running:
+#               kubectl apply -f gitops/argocd/antmedia-app.yaml
+#   Option C: Add this file to an "app-of-apps" Argo CD Application that watches
+#               a separate bootstrap repo.
+#
+# ── How to switch environments ────────────────────────────────────────────────
+# Change `spec.source.path` to the overlay you want Argo CD to track:
+#   gitops/overlays/linode-dev   ← dev
+#   gitops/overlays/linode-prod  ← prod (default below)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: antmedia
+  namespace: argocd   # Argo CD watches Applications in its own namespace
+  labels:
+    app.kubernetes.io/part-of: antmedia
+  # This finalizer makes Argo CD delete all managed resources when the
+  # Application is removed.  Remove it to "detach" without deleting resources.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+
+spec:
+  project: default
+
+  # ── Source ──────────────────────────────────────────────────────────────────
+  source:
+    # Replace with your actual GitOps repo URL.
+    repoURL: https://github.com/asakaxgit/stream-central
+    targetRevision: main   # branch, tag, or commit SHA
+
+    # Kustomize overlay path (monorepo: gitops/ under repo root).
+    path: gitops/overlays/linode-prod
+
+    # Kustomize build options (optional).
+    # Uncomment if you need to allow remote bases (required for the upstream MongoDB URL).
+    # kustomize:
+    #   version: v5.3.0
+    #   buildOptions: "--enable-alpha-plugins --load-restrictor LoadRestrictionsNone"
+
+  # ── Destination ─────────────────────────────────────────────────────────────
+  destination:
+    server: https://kubernetes.default.svc   # in-cluster
+    namespace: antmedia
+
+  # ── Sync policy ─────────────────────────────────────────────────────────────
+  syncPolicy:
+    automated:
+      # Prune: delete resources that have been removed from Git.
+      prune: true
+      # SelfHeal: revert manual changes made directly to the cluster.
+      selfHeal: true
+      # Don't auto-sync on an Argo CD restart — wait for the next Git change.
+      allowEmpty: false
+
+    syncOptions:
+      - CreateNamespace=true    # create the antmedia namespace if missing
+      - ServerSideApply=true    # avoid field manager conflicts
+
+    retry:
+      limit: 5
+      backoff:
+        duration:    5s
+        factor:      2
+        maxDuration: 3m
+
+  # ── Health checks ────────────────────────────────────────────────────────────
+  # Argo CD considers the app Healthy only when all resources are healthy.
+  # Custom health checks can be added in the Argo CD ConfigMap if needed.

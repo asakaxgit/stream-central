@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+# ── Player Component ──────────────────────────────────────────────────────────
+# Deploys a single nginx pod that serves gitops/components/player/index.html
+# as a test player (OvenPlayer) for all AMS test streams.
+#
+# index.html is a plain file — edit it directly; kustomize wraps it into a
+# ConfigMap automatically via configMapGenerator below.
+#
+# Include in an overlay:
+#   components:
+#     - ../../components/player
+#
+# After apply, get the external IP:
+#   kubectl get svc oven-player -n antmedia
+#
+# Then open:
+#   http://<EXTERNAL-IP>/?host=<AMS-IP>&stream=test-bars-720p&proto=auto
+#
+# Included in: overlays/linode-dev  (not in linode-prod by default)
+
+resources:
+  - deployment.yaml
+
+# Generates a ConfigMap from index.html.
+# The ConfigMap name matches the volume reference in deployment.yaml.
+# Kustomize appends a content hash suffix by default; disableNameSuffixHash
+# keeps the name stable so the volume mount always resolves correctly.
+configMapGenerator:
+  - name: oven-player-html
+    files:
+      - index.html
+    options:
+      disableNameSuffixHash: true

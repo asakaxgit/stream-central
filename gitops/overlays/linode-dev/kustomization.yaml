@@ -1,0 +1,87 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# ── Dev overlay ───────────────────────────────────────────────────────────────
+# Lower replica counts and resource limits to reduce cost in dev.
+# Includes the test-streamer component so synthetic streams run automatically.
+#
+# Apply with:  kubectl apply -k overlays/linode-dev
+#              kustomize build overlays/linode-dev | kubectl apply -f -
+bases:
+  - ../../base
+
+# Optional Kustomize Components — activate discrete feature sets.
+# The test-streamer component is dev-only; prod overlay does not include it.
+components:
+  - ../../components/test-streamer
+  - ../../components/player
+
+namespace: antmedia
+
+# Override the image tag to point at a dev/staging build.
+images:
+  - name: antmedia/enterprise
+    newTag: "2.10.0-dev"   # ← set to your dev image tag
+
+patches:
+  # ── AMS Deployment: fewer replicas, smaller limits ─────────────────────────
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: antmedia
+      spec:
+        replicas: 1
+        template:
+          spec:
+            containers:
+              - name: antmedia
+                resources:
+                  requests:
+                    cpu:    "250m"
+                    memory: "512Mi"
+                  limits:
+                    cpu:    "1500m"
+                    memory: "3Gi"
+    target:
+      kind: Deployment
+      name: antmedia
+
+  # ── HPA: tighter bounds for dev ───────────────────────────────────────────
+  - patch: |-
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: antmedia
+      spec:
+        minReplicas: 1
+        maxReplicas: 2
+    target:
+      kind: HorizontalPodAutoscaler
+      name: antmedia
+
+  # ── MongoDB: smaller PVC in dev ───────────────────────────────────────────
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: mongodb-data
+      spec:
+        resources:
+          requests:
+            storage: 10Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: mongodb-data
+
+  # ── Test streamer: keep replica count low in dev ──────────────────────────
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: test-streamer
+      spec:
+        replicas: 1
+    target:
+      kind: Deployment
+      name: test-streamer

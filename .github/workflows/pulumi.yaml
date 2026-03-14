@@ -1,0 +1,62 @@
+name: Pulumi — LKE Infra
+
+on:
+  push:
+    branches: [main]
+    paths:    [pulumi/**]
+  pull_request:
+    branches: [main]
+    paths:    [pulumi/**]
+  workflow_dispatch:    # allow manual trigger from GitHub UI
+
+concurrency:
+  group: pulumi-${{ github.ref }}
+  cancel-in-progress: false   # never cancel an in-flight apply
+
+jobs:
+  pulumi:
+    name: ${{ github.event_name == 'pull_request' && 'Preview' || 'Apply' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: pulumi/package-lock.json
+
+      # Install Pulumi CLI
+      - uses: pulumi/actions@v5
+
+      # Install Doppler CLI and inject secrets as env vars for all steps below
+      # Only DOPPLER_TOKEN is stored in GitHub Secrets — everything else comes from Doppler
+      - name: Install Doppler CLI
+        uses: dopplerhq/cli-action@v3
+
+      - name: Install dependencies
+        working-directory: pulumi
+        run: npm ci
+
+      - name: Build
+        working-directory: pulumi
+        run: npm run build
+
+      # Pull request → preview only (no apply)
+      - name: Preview
+        if: github.event_name == 'pull_request'
+        working-directory: pulumi
+        run: doppler run -- pulumi preview --stack linode-prod
+        env:
+          DOPPLER_TOKEN:       ${{ secrets.DOPPLER_TOKEN }}
+          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+
+      # Push to main → full apply
+      - name: Apply
+        if: github.event_name != 'pull_request'
+        working-directory: pulumi
+        run: doppler run -- pulumi up --yes --stack linode-prod
+        env:
+          DOPPLER_TOKEN:       ${{ secrets.DOPPLER_TOKEN }}
+          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}

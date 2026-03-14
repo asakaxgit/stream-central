@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AMS · OvenPlayer Test</title>
+  <script src="https://cdn.jsdelivr.net/npm/ovenplayer/dist/ovenplayer.js"></script>
+  <style>
+    :root {
+      --bg:      #0d1117;
+      --surface: #161b22;
+      --border:  #30363d;
+      --text:    #e6edf3;
+      --muted:   #8b949e;
+      --accent:  #2f81f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font: 13px/1.5 'ui-monospace', monospace; }
+
+    /* ── header ──────────────────────────────────────────────────────────── */
+    header {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 16px; background: var(--surface);
+      border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    }
+    header h1 { font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .ctrl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1; }
+    input, select {
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 4px 8px; font: inherit;
+    }
+    #ams-host { width: 190px; }
+    button {
+      background: var(--accent); color: #fff; border: none;
+      border-radius: 6px; padding: 5px 14px; font: inherit; cursor: pointer;
+    }
+    button:hover { opacity: .85; }
+
+    /* ── player ──────────────────────────────────────────────────────────── */
+    #player-wrap { max-width: 960px; margin: 0 auto; padding: 16px 16px 0; }
+
+    /* ── stats bar ───────────────────────────────────────────────────────── */
+    .stats {
+      display: flex; gap: 20px; padding: 7px 16px;
+      background: var(--surface); border-top: 1px solid var(--border);
+      flex-wrap: wrap; font-size: 12px;
+    }
+    .stat-label { color: var(--muted); margin-right: 5px; }
+    .tag {
+      display: inline-block; padding: 1px 7px;
+      border-radius: 4px; font-size: 11px; font-weight: 700;
+    }
+    .tag-webrtc { background: #1f3a5f; color: #6cb6ff; }
+    .tag-hls    { background: #1e3a1f; color: #56d364; }
+    .tag-dash   { background: #3a1f3a; color: #d2a8ff; }
+    .tag-idle   { background: #21262d; color: var(--muted); }
+
+    /* ── stream table ────────────────────────────────────────────────────── */
+    .section { max-width: 960px; margin: 0 auto; padding: 16px; }
+    .section h2 {
+      font-size: 11px; color: var(--muted);
+      text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      text-align: left; padding: 7px 12px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      color: var(--muted); font-weight: 600;
+    }
+    td { padding: 5px 12px; border-bottom: 1px solid var(--border); }
+    td code { background: var(--surface); padding: 1px 5px; border-radius: 3px; }
+    tr[data-id]:hover { background: rgba(255,255,255,.03); cursor: pointer; }
+
+    /* ── log ─────────────────────────────────────────────────────────────── */
+    #log {
+      height: 72px; overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; font-size: 11px; color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🎬 AMS · OvenPlayer</h1>
+  <div class="ctrl">
+    <input  id="ams-host"  placeholder="AMS host / IP" />
+    <select id="ams-app">
+      <option>LiveApp</option>
+      <option>WebRTCAppEE</option>
+    </select>
+    <select id="stream-id">
+      <option value="test-bars-720p">test-bars-720p</option>
+      <option value="test-motion-1080p">test-motion-1080p</option>
+      <option value="test-low-360p">test-low-360p</option>
+      <option value="test-ts-udp">test-ts-udp</option>
+      <option value="test-hls-pull">test-hls-pull</option>
+      <option value="test-llhls-pull">test-llhls-pull</option>
+    </select>
+    <select id="proto">
+      <option value="auto">Auto  (WebRTC → LL-HLS → HLS → DASH)</option>
+      <option value="webrtc">WebRTC</option>
+      <option value="llhls">LL-HLS</option>
+      <option value="hls">HLS</option>
+      <option value="dash">DASH</option>
+    </select>
+    <button onclick="load()">▶ Load</button>
+  </div>
+</header>
+
+<div id="player-wrap">
+  <div id="player_id"></div>
+</div>
+
+<div class="stats">
+  <div>
+    <span class="stat-label">Protocol</span>
+    <span id="stat-proto"><span class="tag tag-idle">—</span></span>
+  </div>
+  <div>
+    <span class="stat-label">State</span>
+    <span id="stat-state">—</span>
+  </div>
+  <div>
+    <span class="stat-label">Source</span>
+    <span id="stat-src" style="color:var(--muted);word-break:break-all">—</span>
+  </div>
+</div>
+
+<!-- ── Stream source table ──────────────────────────────────────────────── -->
+<div class="section" style="margin-top:14px">
+  <h2>Test Streams — click a row to load</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Stream ID</th>
+        <th>Ingest Protocol</th>
+        <th>Pattern / Content</th>
+        <th>Resolution</th>
+        <th>Bitrate</th>
+        <th>Playback Protocols</th>
+      </tr>
+    </thead>
+    <tbody id="stream-tbody"></tbody>
+  </table>
+</div>
+
+<!-- ── Event log ────────────────────────────────────────────────────────── -->
+<div class="section">
+  <h2>Event Log</h2>
+  <div id="log"></div>
+</div>
+
+<script>
+  // ── URL param pre-fill ──────────────────────────────────────────────────
+  const params = new URLSearchParams(location.search);
+  const prefill = (id, key, def) => {
+    const el = document.getElementById(id);
+    const v  = params.get(key) || def;
+    if (el) el.value = v;
+    return v;
+  };
+  prefill('ams-host',  'host',   '');
+  prefill('ams-app',   'app',    'LiveApp');
+  prefill('stream-id', 'stream', 'test-bars-720p');
+  prefill('proto',     'proto',  'auto');
+
+  // ── Stream metadata table ───────────────────────────────────────────────
+  const STREAMS = [
+    {
+      id:      'test-bars-720p',
+      ingest:  'RTMP push',
+      content: 'SMPTE HD colour bars + 1 kHz tone',
+      res:     '1280×720',
+      br:      '2 Mbps',
+      play:    'WebRTC · LL-HLS · HLS · DASH',
+    },
+    {
+      id:      'test-motion-1080p',
+      ingest:  'RTMP push',
+      content: 'testsrc2 — fast-moving pattern',
+      res:     '1920×1080',
+      br:      '4 Mbps',
+      play:    'WebRTC · LL-HLS · HLS · DASH',
+    },
+    {
+      id:      'test-low-360p',
+      ingest:  'RTMP push',
+      content: 'testsrc2 — mobile / low-bitrate sim',
+      res:     '640×360',
+      br:      '400 kbps',
+      play:    'WebRTC · LL-HLS · HLS · DASH',
+    },
+    {
+      id:      'test-ts-udp',
+      ingest:  'MPEG-TS / UDP',
+      content: 'SMPTE bars + 500 Hz tone',
+      res:     '1280×720',
+      br:      '2 Mbps',
+      play:    'WebRTC · LL-HLS · HLS · DASH',
+    },
+    {
+      id:      'test-hls-pull',
+      ingest:  'HLS pull (AMS Stream Fetcher)',
+      content: 'SMPTE bars — MPEG-TS segs, 2 s',
+      res:     '1280×720',
+      br:      '2 Mbps',
+      play:    'WebRTC · LL-HLS · HLS · DASH',
+    },
+    {
+      id:      'test-llhls-pull',
+      ingest:  'LL-HLS pull (AMS Stream Fetcher)',
+      content: 'SMPTE bars — fMP4 segs, 1 s / 300 ms parts',
+      res:     '1280×720',
+      br:      '2 Mbps',
+      play:    'WebRTC · LL-HLS · HLS · DASH',
+    },
+  ];
+
+  const tbody = document.getElementById('stream-tbody');
+  STREAMS.forEach(s => {
+    const tr = document.createElement('tr');
+    tr.dataset.id = s.id;
+    tr.innerHTML =
+      `<td><code>${s.id}</code></td>` +
+      `<td>${s.ingest}</td>` +
+      `<td>${s.content}</td>` +
+      `<td>${s.res}</td>` +
+      `<td>${s.br}</td>` +
+      `<td>${s.play}</td>`;
+    tr.onclick = () => {
+      document.getElementById('stream-id').value = s.id;
+      load();
+    };
+    tbody.appendChild(tr);
+  });
+
+  // ── Log helper ──────────────────────────────────────────────────────────
+  const logEl = document.getElementById('log');
+  const log = msg => {
+    const ts = new Date().toISOString().slice(11, 23);
+    logEl.insertAdjacentHTML('afterbegin', `<div>[${ts}] ${msg}</div>`);
+  };
+
+  // ── Stats helper ────────────────────────────────────────────────────────
+  const setStats = (label, state, src) => {
+    const cls = /webrtc/i.test(label) ? 'tag-webrtc'
+              : /hls/i.test(label)    ? 'tag-hls'
+              : /dash/i.test(label)   ? 'tag-dash'
+              :                         'tag-idle';
+    document.getElementById('stat-proto').innerHTML =
+      `<span class="tag ${cls}">${label || '—'}</span>`;
+    document.getElementById('stat-state').textContent = state || '—';
+    document.getElementById('stat-src').textContent   = src   || '—';
+  };
+
+  // ── Source builder ──────────────────────────────────────────────────────
+  //
+  // WebRTC:  AMS signals over WebSocket at ws(s)://<host>:<port>/<app>/<id>
+  //          OvenPlayer's webrtc type uses OvenMediaEngine's signaling format.
+  //          AMS 2.6+ supports WHEP — if signaling is incompatible the player
+  //          falls back gracefully to LL-HLS → HLS → DASH.
+  //
+  // LL-HLS:  served on the same port as HLS; AMS detects client capability
+  //          via the Accept header and returns EXT-X-PART tags when supported.
+  //
+  const buildSources = (host, app, id, proto) => {
+    const secure = location.protocol === 'https:';
+    const wsBase  = secure ? `wss://${host}:5443` : `ws://${host}:5080`;
+    const httpBase = secure ? `https://${host}:5443` : `http://${host}:5080`;
+
+    const all = [
+      { label: 'WebRTC',  type: 'webrtc', file: `${wsBase}/${app}/${id}` },
+      { label: 'LL-HLS',  type: 'hls',    file: `${httpBase}/${app}/streams/${id}.m3u8` },
+      { label: 'HLS',     type: 'hls',    file: `http://${host}:5080/${app}/streams/${id}.m3u8` },
+      { label: 'DASH',    type: 'dash',   file: `http://${host}:5080/${app}/streams/${id}.mpd` },
+    ];
+
+    const idx = { webrtc: [0], llhls: [1], hls: [2], dash: [3] };
+    return proto === 'auto' ? all : idx[proto].map(i => all[i]);
+  };
+
+  // ── Player ──────────────────────────────────────────────────────────────
+  let player = null;
+
+  function load() {
+    const host  = document.getElementById('ams-host').value.trim();
+    const app   = document.getElementById('ams-app').value;
+    const id    = document.getElementById('stream-id').value;
+    const proto = document.getElementById('proto').value;
+
+    if (!host) { alert('Enter the AMS host or IP address first.'); return; }
+
+    const sources = buildSources(host, app, id, proto);
+    log(`Loading ${id}  proto=${proto}  host=${host}`);
+
+    if (player) { try { player.remove(); } catch (_) {} player = null; }
+
+    player = OvenPlayer.create('player_id', {
+      autoStart: true,
+      controls:  true,
+      sources,
+    });
+
+    player.on('ready',        ()  => { log('Player ready'); setStats('—', 'Ready', ''); });
+    player.on('play',         ()  => log('▶ Play'));
+    player.on('pause',        ()  => log('⏸ Pause'));
+    player.on('error',        e   => log(`✗ Error ${e.code}: ${e.message}`));
+    player.on('stateChanged', e   => {
+      const src = player.getCurrentSource?.() ?? null;
+      setStats(src?.label, e.newstate, src?.file);
+    });
+    player.on('sourceChanged', s  => {
+      log(`⇄ Source → ${s?.label}: ${s?.file}`);
+      setStats(s?.label, 'Loading…', s?.file);
+    });
+  }
+
+  // Auto-load when ?host= is supplied
+  if (params.get('host')) load();
+</script>
+
+</body>
+</html>

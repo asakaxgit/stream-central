@@ -1,0 +1,100 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# ── Production overlay ────────────────────────────────────────────────────────
+# Targets the antmedia namespace on the Linode LKE prod cluster.
+# Apply with:  kubectl apply -k overlays/linode-prod
+#              kustomize build overlays/linode-prod | kubectl apply -f -
+bases:
+  - ../../base
+
+namespace: antmedia
+
+# Pin the production image to a specific immutable tag — never use "latest" in prod.
+images:
+  - name: antmedia/enterprise
+    newTag: "2.10.0"   # ← update this tag via a PR when releasing a new version
+
+patches:
+  # ── AMS Deployment: production sizing and PUBLIC_IP ───────────────────────
+  # Set PUBLIC_IP to the NodeBalancer IP assigned to the antmedia Service
+  # (run `kubectl get svc antmedia -n antmedia` after first deploy to find it,
+  # then update this patch and commit).
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: antmedia
+      spec:
+        replicas: 3
+        template:
+          spec:
+            containers:
+              - name: antmedia
+                env:
+                  - name: PUBLIC_IP
+                    value: ""   # ← set to your NodeBalancer IP
+                resources:
+                  requests:
+                    cpu:    "1"
+                    memory: "2Gi"
+                  limits:
+                    cpu:    "3"
+                    memory: "6Gi"
+    target:
+      kind: Deployment
+      name: antmedia
+
+  # ── HPA: production scale bounds ──────────────────────────────────────────
+  - patch: |-
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: antmedia
+      spec:
+        minReplicas: 3
+        maxReplicas: 10
+    target:
+      kind: HorizontalPodAutoscaler
+      name: antmedia
+
+  # ── MongoDB: production PVC size ─────────────────────────────────────────
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: mongodb-data
+      spec:
+        resources:
+          requests:
+            storage: 50Gi
+    target:
+      kind: PersistentVolumeClaim
+      name: mongodb-data
+
+  # ── Ingress: set production domain ────────────────────────────────────────
+  # Uncomment and set your real domain after DNS is configured.
+  # - patch: |-
+  #     apiVersion: networking.k8s.io/v1
+  #     kind: Ingress
+  #     metadata:
+  #       name: antmedia
+  #     spec:
+  #       tls:
+  #         - hosts:
+  #             - ams.example.com
+  #           secretName: antmedia-tls
+  #       rules:
+  #         - host: ams.example.com
+  #           http:
+  #             paths:
+  #               - path: /
+  #                 pathType: Prefix
+  #                 backend:
+  #                   service:
+  #                     name: antmedia
+  #                     port:
+  #                       number: 5080
+  #   target:
+  #     kind: Ingress
+  #     name: antmedia

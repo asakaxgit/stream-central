@@ -1,0 +1,36 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# ── Upstream source ───────────────────────────────────────────────────────────
+# Pull the official Ant Media Server MongoDB manifest directly from GitHub.
+# Kustomize fetches this at build-time (argo cd / flux / kustomize build).
+#
+# IMPORTANT for Argo CD: remote bases require the server to have network access
+# to raw.githubusercontent.com.  If your cluster is air-gapped, vendor the file:
+#   curl -sL https://raw.githubusercontent.com/ant-media/Scripts/master/kubernetes/ams-k8s-mongodb.yaml \
+#     -o upstream-mongodb.yaml
+# then replace the URL below with:  - upstream-mongodb.yaml
+#
+# Pin to a commit SHA instead of master for reproducible builds, e.g.:
+#   https://raw.githubusercontent.com/ant-media/Scripts/<SHA>/kubernetes/ams-k8s-mongodb.yaml
+resources:
+  - https://raw.githubusercontent.com/ant-media/Scripts/master/kubernetes/ams-k8s-mongodb.yaml
+  - mongodb-pvc.yaml
+  - mongodb-auth-secret.yaml
+
+# ── Namespace ─────────────────────────────────────────────────────────────────
+# The upstream file has no namespace; inject it here.
+namespace: antmedia
+
+# ── Common labels ─────────────────────────────────────────────────────────────
+commonLabels:
+  app.kubernetes.io/part-of: antmedia
+
+# ── Patches ───────────────────────────────────────────────────────────────────
+# Strategic Merge Patch layered on top of the upstream Deployment.
+# Adds: auth env vars, resource limits/requests, and a persistent volume mount.
+patches:
+  - path: mongodb-patch.yaml
+    target:
+      kind: Deployment
+      name: mongo

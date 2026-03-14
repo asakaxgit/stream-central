@@ -1,0 +1,197 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-streamer
+  labels:
+    app: test-streamer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: test-streamer
+  template:
+    metadata:
+      labels:
+        app: test-streamer
+    spec:
+      # Streams restart automatically if FFmpeg exits (network blip, AMS restart).
+      restartPolicy: Always
+
+      containers:
+
+        # ── Stream 1: SMPTE HD colour bars + 1 kHz tone (720p 30fps 2 Mbps) ───
+        # Classic broadcast test card. Good for verifying colour reproduction
+        # and audio sync.  Visible output: static colour bars.
+        - name: bars-720p
+          image: jrottenberg/ffmpeg:6.1-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "Starting bars-720p → ${AMS_RTMP_URL}/${STREAM_ID}"
+              while true; do
+                ffmpeg -re \
+                  -f lavfi -i "smptehdbars=size=1280x720:rate=30" \
+                  -f lavfi -i "sine=frequency=1000:sample_rate=44100" \
+                  -c:v libx264 -preset veryfast -tune zerolatency \
+                  -b:v 2000k -maxrate 2500k -bufsize 4000k \
+                  -g 60 -keyint_min 60 \
+                  -c:a aac -b:a 128k -ar 44100 \
+                  -f flv "${AMS_RTMP_URL}/${STREAM_ID}" \
+                  2>&1 || true
+                echo "[bars-720p] FFmpeg exited, retrying in 5 s…"
+                sleep 5
+              done
+          env:
+            - name: AMS_RTMP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-rtmp-url
+            - name: STREAM_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: stream-bars-id
+          resources:
+            requests:
+              cpu:    "200m"
+              memory: "96Mi"
+            limits:
+              cpu:    "800m"
+              memory: "256Mi"
+
+        # ── Stream 2: Moving test pattern (1080p 30fps 4 Mbps) ───────────────
+        # Fast-moving synthetic content stresses the encoder's motion estimation.
+        # Use this to test AMS under high-bitrate, high-motion conditions.
+        - name: motion-1080p
+          image: jrottenberg/ffmpeg:6.1-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "Starting motion-1080p → ${AMS_RTMP_URL}/${STREAM_ID}"
+              while true; do
+                ffmpeg -re \
+                  -f lavfi -i "testsrc2=size=1920x1080:rate=30" \
+                  -f lavfi -i "sine=frequency=440:sample_rate=44100" \
+                  -c:v libx264 -preset veryfast -tune zerolatency \
+                  -b:v 4000k -maxrate 5000k -bufsize 8000k \
+                  -g 60 -keyint_min 60 \
+                  -c:a aac -b:a 128k -ar 44100 \
+                  -f flv "${AMS_RTMP_URL}/${STREAM_ID}" \
+                  2>&1 || true
+                echo "[motion-1080p] FFmpeg exited, retrying in 5 s…"
+                sleep 5
+              done
+          env:
+            - name: AMS_RTMP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-rtmp-url
+            - name: STREAM_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: stream-motion-id
+          resources:
+            requests:
+              cpu:    "400m"
+              memory: "128Mi"
+            limits:
+              cpu:    "1500m"
+              memory: "512Mi"
+
+        # ── Stream 3: Low-bitrate mobile simulation (360p 15fps 400 kbps) ────
+        # Simulates a constrained mobile encoder.  Use this to test AMS adaptive
+        # bitrate ladder generation and player fallback behaviour.
+        - name: low-360p
+          image: jrottenberg/ffmpeg:6.1-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              echo "Starting low-360p → ${AMS_RTMP_URL}/${STREAM_ID}"
+              while true; do
+                ffmpeg -re \
+                  -f lavfi -i "testsrc2=size=640x360:rate=15" \
+                  -f lavfi -i "sine=frequency=880:sample_rate=44100" \
+                  -c:v libx264 -preset veryfast -tune zerolatency \
+                  -b:v 400k -maxrate 500k -bufsize 800k \
+                  -g 30 -keyint_min 30 \
+                  -c:a aac -b:a 64k -ar 44100 \
+                  -f flv "${AMS_RTMP_URL}/${STREAM_ID}" \
+                  2>&1 || true
+                echo "[low-360p] FFmpeg exited, retrying in 5 s…"
+                sleep 5
+              done
+          env:
+            - name: AMS_RTMP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-rtmp-url
+            - name: STREAM_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: stream-low-id
+          resources:
+            requests:
+              cpu:    "100m"
+              memory: "64Mi"
+            limits:
+              cpu:    "400m"
+              memory: "128Mi"
+
+        # ── Stream 4: MPEG-TS over UDP (720p 30fps 2 Mbps) ───────────────────
+        # Pushes a raw MPEG-TS stream to AMS via UDP — no handshake, fire-and-forget.
+        # Requires AMS UDP TS ingestion enabled:
+        #   Admin panel → Settings → UDP Receive Port → set to 4950 (or AMS_TS_PORT).
+        # Also expose the port in antmedia-service.yaml (UDP LoadBalancer or NodePort).
+        #
+        # MPEG-TS over UDP is useful for:
+        #   • broadcast/contribution feeds from encoders (OBVan, satellite uplinks)
+        #   • testing AMS's TS demuxer independently of RTMP/SRT stacks
+        #   • local multicast scenarios
+        - name: ts-udp-720p
+          image: jrottenberg/ffmpeg:6.1-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              AMS_HOST=$(echo "${AMS_RTMP_URL}" | sed 's|rtmp://||' | cut -d: -f1)
+              TARGET="udp://${AMS_HOST}:${AMS_TS_PORT}?pkt_size=1316&reuse=1"
+              echo "Starting ts-udp-720p → ${TARGET} (stream ID registered via REST)"
+              while true; do
+                ffmpeg -re \
+                  -f lavfi -i "smptehdbars=size=1280x720:rate=30" \
+                  -f lavfi -i "sine=frequency=500:sample_rate=44100" \
+                  -c:v libx264 -preset veryfast -tune zerolatency \
+                  -b:v 2000k -maxrate 2500k -bufsize 4000k \
+                  -g 60 -keyint_min 60 \
+                  -c:a aac -b:a 128k -ar 44100 \
+                  -f mpegts "${TARGET}" \
+                  2>&1 || true
+                echo "[ts-udp-720p] FFmpeg exited, retrying in 5 s…"
+                sleep 5
+              done
+          env:
+            - name: AMS_RTMP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-rtmp-url
+            - name: AMS_TS_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-ts-udp-port
+          resources:
+            requests:
+              cpu:    "200m"
+              memory: "96Mi"
+            limits:
+              cpu:    "800m"
+              memory: "256Mi"

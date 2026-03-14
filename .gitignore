@@ -1,0 +1,56 @@
+# ─── Secrets and credentials (repository is public) ─────────────────────────
+# Never commit these; they may contain tokens, kubeconfigs, or API keys.
+
+# Kubeconfig (output from `pulumi stack output kubeconfigOutput --show-secrets`)
+kubeconfig
+kubeconfig.yaml
+kubeconfig.*
+*.kubeconfig
+**/kubeconfig
+**/kubeconfig.yaml
+
+# Local env files (Doppler fallback, dotenv, etc.)
+.env
+.env.*
+!.env.example
+doppler.env
+.doppler.token
+.doppler.plain
+
+# Private keys and certs
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Pulumi stack files (contain encrypted secrets; do not commit in public repos)
+Pulumi.*.yaml
+!Pulumi.yaml
+
+# Local overrides that might contain secrets
+**/secrets.local.*
+**/*-secret.local.*
+**/override*.yaml
+*.local.yaml
+
+# ─── Build and dependencies ─────────────────────────────────────────────────
+node_modules/
+pulumi/bin/
+pulumi/node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# ─── IDE and OS ─────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+.cursor/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ─── Logs and temp ─────────────────────────────────────────────────────────
+*.log
+debug-*.log

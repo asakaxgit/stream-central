@@ -1,0 +1,3 @@
+setup:
+  project: saks-media-server
+  config: dev       # override per environment: dev | stg | prd

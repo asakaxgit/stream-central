@@ -1,0 +1,124 @@
+# ── Register HLS + LL-HLS stream sources with AMS ────────────────────────────
+# Calls the AMS REST API twice to create two "streamSource" broadcast entries:
+#   1. test-hls-pull   — standard HLS  (/hls/stream.m3u8,  MPEG-TS, 2s segments)
+#   2. test-llhls-pull — LL-HLS        (/llhls/stream.m3u8, fMP4, 1s/300ms parts)
+#
+# AMS polls each playlist independently and republishes both on its own endpoints.
+#
+# Re-trigger when needed (e.g. after an AMS restart):
+#   kubectl delete job register-stream-sources -n antmedia
+#   kubectl apply  -f components/test-streamer/hls-register-job.yaml -n antmedia
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: register-stream-sources
+  labels:
+    app: test-streamer
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 86400   # keep logs for 24 h
+
+  template:
+    spec:
+      restartPolicy: OnFailure
+
+      containers:
+        - name: register
+          image: curlimages/curl:8.7.1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              CREATE_URL="${AMS_HTTP_URL}/LiveApp/rest/v2/broadcasts/create"
+
+              # ── Helper: register one stream source ─────────────────────────
+              register_source() {
+                local STREAM_ID="$1"
+                local STREAM_NAME="$2"
+                local PLAYLIST_URL="$3"
+
+                echo ""
+                echo "==> [${STREAM_ID}] Waiting for playlist at ${PLAYLIST_URL}…"
+                until curl -sf "${PLAYLIST_URL}" | grep -q '#EXTM3U' 2>/dev/null; do
+                  echo "    not ready, retrying in 5 s…"
+                  sleep 5
+                done
+                echo "    Playlist available."
+
+                echo "==> [${STREAM_ID}] Checking if already registered…"
+                EXISTING=$(curl -sf "${AMS_HTTP_URL}/LiveApp/rest/v2/broadcasts/${STREAM_ID}" \
+                             2>/dev/null | grep -c '"streamId"' || true)
+                if [ "${EXISTING}" -gt 0 ]; then
+                  echo "    Already exists — skipping."
+                  return
+                fi
+
+                echo "==> [${STREAM_ID}] Registering…"
+                RESPONSE=$(curl -sf -X POST "${CREATE_URL}" \
+                  -H "Content-Type: application/json" \
+                  -d "{\"name\":\"${STREAM_NAME}\",\"streamId\":\"${STREAM_ID}\",\"type\":\"streamSource\",\"streamUrl\":\"${PLAYLIST_URL}\"}")
+                echo "    AMS: ${RESPONSE}"
+                echo "    Republished as:"
+                echo "      HLS    : ${AMS_HTTP_URL}/LiveApp/streams/${STREAM_ID}.m3u8"
+                echo "      WebRTC : ${AMS_HTTP_URL}/LiveApp/play.html?id=${STREAM_ID}"
+              }
+
+              # ── Wait for AMS ───────────────────────────────────────────────
+              echo "==> Waiting for AMS REST API…"
+              until curl -sf "${AMS_HTTP_URL}/LiveApp/rest/v2/version" > /dev/null 2>&1; do
+                echo "    AMS not ready, retrying in 10 s…"
+                sleep 10
+              done
+              echo "    AMS is up."
+
+              # ── Register standard HLS ──────────────────────────────────────
+              register_source \
+                "${HLS_STREAM_ID}" \
+                "Test HLS Pull (MPEG-TS 2s)" \
+                "${HLS_SERVER_URL}/hls/stream.m3u8"
+
+              # ── Register LL-HLS ────────────────────────────────────────────
+              # AMS Enterprise supports LL-HLS as a streamSource (polls EXT-X-PART).
+              # AMS will re-publish LL-HLS to viewers at:
+              #   https://<ams-host>:5443/LiveApp/streams/<id>.m3u8  (LL-HLS output)
+              register_source \
+                "${LLHLS_STREAM_ID}" \
+                "Test LL-HLS Pull (fMP4 1s/300ms)" \
+                "${LLHLS_SERVER_URL}/llhls/stream.m3u8"
+
+              echo ""
+              echo "==> All stream sources registered."
+          env:
+            - name: AMS_HTTP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-http-url
+            - name: HLS_SERVER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: hls-server-url
+            - name: LLHLS_SERVER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: llhls-server-url
+            - name: HLS_STREAM_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: stream-hls-pull-id
+            - name: LLHLS_STREAM_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: stream-llhls-pull-id
+          resources:
+            requests:
+              cpu:    "10m"
+              memory: "16Mi"
+            limits:
+              cpu:    "50m"
+              memory: "32Mi"

@@ -1,0 +1,47 @@
+# ── NGINX Ingress for HTTP / HTTPS ────────────────────────────────────────────
+# Requires an NGINX Ingress Controller installed in the cluster.
+# Install it (add to Pulumi or apply separately):
+#   helm install ingress-nginx ingress-nginx/ingress-nginx \
+#     --namespace ingress-nginx --create-namespace
+#
+# This Ingress handles browser-based HTTP/HTTPS traffic (management UI, HLS, DASH).
+# RTMP (port 1935) and raw WebRTC UDP are handled by the LoadBalancer Service
+# in antmedia-service.yaml — they cannot go through an HTTP Ingress.
+#
+# Replace <YOUR_DOMAIN> with your actual domain (e.g. ams.example.com).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: antmedia
+  namespace: antmedia
+  labels:
+    app: antmedia
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    # TLS cert via cert-manager (install separately and configure an Issuer).
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Increase proxy timeouts for long-lived WebSocket / streaming connections.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # Enable WebSocket upgrades (required for WebRTC signaling over WS).
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "Upgrade";
+spec:
+  tls:
+    - hosts:
+        - ams.YOUR_DOMAIN.com   # ← replace
+      secretName: antmedia-tls
+
+  rules:
+    - host: ams.YOUR_DOMAIN.com   # ← replace
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: antmedia
+                port:
+                  number: 5080

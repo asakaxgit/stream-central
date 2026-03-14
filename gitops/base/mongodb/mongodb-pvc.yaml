@@ -1,0 +1,17 @@
+# PersistentVolumeClaim for MongoDB data.
+# LKE's default StorageClass (linode-block-storage-retain) provisions a
+# Linode Block Storage volume.  Use "linode-block-storage" if you want the
+# volume auto-deleted when the PVC is removed.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mongodb-data
+  namespace: antmedia
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: linode-block-storage-retain
+  resources:
+    requests:
+      # Adjust to your expected data volume.  Linode minimum is 10Gi.
+      storage: 20Gi

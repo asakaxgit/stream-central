@@ -1,0 +1,251 @@
+---
+# ── Deployment: test-source ───────────────────────────────────────────────────
+#
+#  Single FFmpeg encode → tee muxer → three simultaneous outputs:
+#
+#  ┌──────────────────────────────────────────────────────────────────────┐
+#  │  Pod: test-source                                                    │
+#  │                                                                      │
+#  │  [FFmpeg] ──tee──► /data/hls/    (MPEG-TS, 2s segs) ──► [Nginx]   │
+#  │                 ├──► /data/llhls/ (fMP4,   1s segs,               │
+#  │                 │                  300ms parts)      ──► [Nginx]   │
+#  │                 └──► udp://antmedia:4950 (MPEG-TS push)            │
+#  └──────────────────────────────────────────────────────────────────────┘
+#
+#  Output A — Standard HLS pull  (AMS Stream Fetcher):
+#    http://test-service.<ns>.svc.cluster.local/hls/stream.m3u8
+#
+#  Output B — Low-Latency HLS pull  (AMS Stream Fetcher or direct player):
+#    http://test-service.<ns>.svc.cluster.local/llhls/stream.m3u8
+#    Segments: fMP4 (.m4s), init: init.mp4, parts: ~300ms
+#    ⚠ Blocking playlist reload (EXT-X-SERVER-CONTROL: CAN-BLOCK-RELOAD=YES)
+#      requires a CDN or LL-HLS-aware origin for true sub-second latency.
+#      Static nginx serving still delivers ~1-3s latency (vs ~15-30s regular HLS).
+#
+#  Output C — MPEG-TS/UDP push  (AMS UDP listener, port 4950):
+#    Stream ID set in AMS admin panel, not in the URL.
+#
+#  GOP: 30 frames (1s at 30fps) — required for LL-HLS part alignment.
+#       Also compatible with standard HLS.
+#
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-source
+  labels:
+    app: test-source
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: test-source
+  template:
+    metadata:
+      labels:
+        app: test-source
+    spec:
+      initContainers:
+        # Create all output directories before containers start
+        - name: init-vol
+          image: busybox:stable
+          command: ["sh", "-c", "mkdir -p /data/hls /data/llhls && chmod -R 755 /data"]
+          volumeMounts:
+            - name: stream-data
+              mountPath: /data
+
+      containers:
+        # ── FFmpeg: single encode, triple output via tee muxer ───────────────
+        #
+        #  tee muxer reference:
+        #    -f tee "[key=val:key=val]output1|[key=val]output2|..."
+        #
+        #  Outputs share one encoded bitstream — no extra CPU for re-encoding.
+        #  GOP = 30 (1s): LL-HLS parts must start on keyframes to be independently
+        #  decodable; standard HLS tolerates any GOP.
+        #
+        - name: ffmpeg
+          image: jrottenberg/ffmpeg:6.1-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              # ── Output paths ──────────────────────────────────────────────
+              HLS_OUT="/data/hls/stream.m3u8"
+              LLHLS_OUT="/data/llhls/stream.m3u8"
+              UDP_OUT="${AMS_TS_UDP_URL}"
+
+              # ── Output A: Standard HLS (MPEG-TS segments, 2s) ────────────
+              HLS_OPTS="f=hls\
+:hls_time=2\
+:hls_list_size=10\
+:hls_flags=delete_segments+append_list+independent_segments\
+:hls_segment_type=mpegts\
+:hls_segment_filename=/data/hls/seg-%05d.ts"
+
+              # ── Output B: Low-Latency HLS (fMP4 segments, 1s / 300ms parts)
+              # Key LL-HLS options:
+              #   hls_segment_type=fmp4      — fragmented MP4 (required for LL-HLS)
+              #   hls_part_duration=0.3      — each segment split into ~300ms parts
+              #   hls_flags+=program_date_time — adds EXT-X-PROGRAM-DATE-TIME (required)
+              #   hls_fmp4_init_filename     — separate init segment (shared by all segs)
+              LLHLS_OPTS="f=hls\
+:hls_time=1\
+:hls_part_duration=0.3\
+:hls_list_size=10\
+:hls_flags=delete_segments+append_list+independent_segments+program_date_time\
+:hls_segment_type=fmp4\
+:hls_fmp4_init_filename=init.mp4\
+:hls_segment_filename=/data/llhls/seg-%05d.m4s"
+
+              # ── Output C: MPEG-TS over UDP ────────────────────────────────
+              UDP_OPTS="f=mpegts"
+
+              # Build the full tee string (pipe-separated)
+              TEE_OUT="[${HLS_OPTS}]${HLS_OUT}|[${LLHLS_OPTS}]${LLHLS_OUT}|[${UDP_OPTS}]${UDP_OUT}"
+
+              echo "[ffmpeg] Starting tee → 3 outputs:"
+              echo "  HLS   (MPEG-TS, 2s) → ${HLS_OUT}"
+              echo "  LLHLS (fMP4,  1s/300ms parts) → ${LLHLS_OUT}"
+              echo "  UDP   (MPEG-TS push) → ${UDP_OUT}"
+
+              while true; do
+                ffmpeg -re \
+                  -f lavfi -i "smptehdbars=size=1280x720:rate=30" \
+                  -f lavfi -i "sine=frequency=1000:sample_rate=44100" \
+                  -c:v libx264 -preset veryfast -tune zerolatency \
+                  -b:v 2000k -maxrate 2500k -bufsize 4000k \
+                  -g 30 -keyint_min 30 \
+                  -c:a aac -b:a 128k -ar 44100 \
+                  -f tee "${TEE_OUT}" \
+                  2>&1 || true
+                echo "[ffmpeg] exited, retrying in 5 s…"
+                sleep 5
+              done
+          env:
+            - name: AMS_TS_UDP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: test-streamer-config
+                  key: ams-ts-udp-url
+          volumeMounts:
+            - name: stream-data
+              mountPath: /data
+          resources:
+            requests:
+              cpu:    "300m"
+              memory: "128Mi"
+            limits:
+              cpu:    "1200m"
+              memory: "512Mi"
+
+        # ── Nginx: serves HLS + LL-HLS from /data/* over HTTP :80 ───────────
+        - name: nginx
+          image: nginx:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          volumeMounts:
+            - name: stream-data
+              mountPath: /usr/share/nginx/html
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 80
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 80
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu:    "30m"
+              memory: "24Mi"
+            limits:
+              cpu:    "150m"
+              memory: "64Mi"
+
+      volumes:
+        - name: stream-data
+          emptyDir: {}
+        - name: nginx-config
+          configMap:
+            name: test-source-nginx-config
+
+---
+# ── ConfigMap: nginx ──────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-source-nginx-config
+data:
+  default.conf: |
+    server {
+      listen 80;
+      root /usr/share/nginx/html;
+
+      # ── Standard HLS (MPEG-TS) ──────────────────────────────────────────
+      location /hls/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Access-Control-Allow-Origin "*";
+        types {
+          application/vnd.apple.mpegurl  m3u8;
+          video/mp2t                     ts;
+        }
+      }
+
+      # ── Low-Latency HLS (fMP4) ──────────────────────────────────────────
+      # MIME types for fragmented MP4 segments:
+      #   .m4s  — media segments  (video/iso.segment per MPEG-DASH spec,
+      #                             video/mp4 accepted by most players)
+      #   .mp4  — init segment    (video/mp4)
+      #   .m3u8 — playlist        (application/vnd.apple.mpegurl)
+      #
+      # Note: true LL-HLS (EXT-X-SERVER-CONTROL: CAN-BLOCK-RELOAD=YES) requires
+      # an LL-HLS-aware origin server that can hold playlist responses until the
+      # next part is ready.  Nginx serves files statically; players that support
+      # LL-HLS will still see reduced latency (~1-3s) due to short part duration,
+      # but without blocking reload the sub-second target isn't reached.
+      # For production LL-HLS: front with Fastly, CloudFront, or nginx-vod-module.
+      location /llhls/ {
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Access-Control-Allow-Origin "*";
+        types {
+          application/vnd.apple.mpegurl  m3u8;
+          video/mp4                      mp4;
+          video/iso.segment              m4s;
+        }
+      }
+
+      # ── Health check ────────────────────────────────────────────────────
+      location /healthz {
+        return 200 "ok\n";
+        add_header Content-Type text/plain;
+      }
+    }
+
+---
+# ── Service: test-service ─────────────────────────────────────────────────────
+# In-cluster endpoints:
+#   Standard HLS : http://test-service.<ns>.svc.cluster.local/hls/stream.m3u8
+#   LL-HLS       : http://test-service.<ns>.svc.cluster.local/llhls/stream.m3u8
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-service
+  labels:
+    app: test-source
+spec:
+  type: ClusterIP
+  selector:
+    app: test-source
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP

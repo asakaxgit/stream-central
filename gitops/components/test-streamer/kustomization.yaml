@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+# ── Test Streamer Component ───────────────────────────────────────────────────
+# Optional component that pushes/serves synthetic test streams to AMS via
+# multiple ingestion protocols:
+#
+#   deployment.yaml         — always-on Deployment, 4 containers:
+#                               1. RTMP  — SMPTE bars 720p
+#                               2. RTMP  — moving pattern 1080p
+#                               3. RTMP  — low-bitrate 360p (mobile sim)
+#                               4. MPEG-TS over UDP — bars 720p
+#   job.yaml                — one-shot timed RTMP stream (smoke test / CI)
+#   test-source.yaml        — FFmpeg tee muxer (HLS + UDP) + nginx + Service
+#   hls-register-job.yaml   — calls AMS REST API to register the HLS pull source
+#
+# Include in an overlay:
+#   components:
+#     - ../../components/test-streamer
+#
+# Included in: overlays/linode-dev  (NOT in linode-prod by default)
+
+resources:
+  - configmap.yaml
+  - deployment.yaml
+  - job.yaml
+  - test-source.yaml
+  - hls-register-job.yaml

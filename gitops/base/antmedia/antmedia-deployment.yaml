@@ -1,0 +1,153 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: antmedia
+  namespace: antmedia
+  labels:
+    app: antmedia
+spec:
+  # Base replica count — overlays set environment-specific values.
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: antmedia
+
+  # ── Rolling update strategy ────────────────────────────────────────────────
+  # AMS streams are stateful connections; maxUnavailable: 0 prevents dropping
+  # live streams during a rollout.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge:       1
+      maxUnavailable: 0
+
+  template:
+    metadata:
+      labels:
+        app: antmedia
+
+    spec:
+      # ── HostNetwork (WebRTC) ───────────────────────────────────────────────
+      # Uncomment the two lines below to enable HostNetwork mode.
+      # Pros:  AMS can bind to the node's real IP — best for WebRTC ICE.
+      # Cons:  Only one AMS pod per node; ports 5080/5443 must be free on host.
+      #
+      # hostNetwork: true
+      # dnsPolicy: ClusterFirstWithHostNet
+
+      terminationGracePeriodSeconds: 60   # allow in-flight streams to drain
+
+      containers:
+        - name: antmedia
+          # ── Image ──────────────────────────────────────────────────────────
+          # Option A — official enterprise image:
+          image: antmedia/enterprise:latest
+          # Option B — custom image built from Dockerfile_Process + Enterprise ZIP:
+          # image: ghcr.io/YOUR_ORG/antmedia-enterprise:2.10.0
+          imagePullPolicy: IfNotPresent
+
+          # ── Ports ──────────────────────────────────────────────────────────
+          ports:
+            - name: http
+              containerPort: 5080
+              protocol: TCP
+            - name: https
+              containerPort: 5443
+              protocol: TCP
+            - name: rtmp
+              containerPort: 1935
+              protocol: TCP
+            # WebRTC signaling (used when NOT in HostNetwork mode)
+            - name: webrtc-tcp
+              containerPort: 5000
+              protocol: TCP
+            # UDP range for WebRTC ICE — note: Kubernetes Services do not
+            # support port ranges; expose via HostNetwork or a UDP LoadBalancer.
+            # containerPort: 5000-65535  # cannot be expressed here; see service YAML
+
+          # ── Environment variables ──────────────────────────────────────────
+          env:
+            # MongoDB connection — AMS reads this on startup.
+            - name: MONGO_URL
+              valueFrom:
+                secretKeyRef:
+                  name: antmedia-secret
+                  key: mongo-uri
+
+            # Enterprise license key
+            - name: LICENSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: antmedia-secret
+                  key: license-key
+
+            # AMS cluster mode: "cluster" or "standalone"
+            - name: MODE
+              value: cluster
+
+            # Public IP/hostname used in ICE candidates — typically the LB IP.
+            # Leave empty to let AMS auto-detect, or set via overlay patch.
+            - name: PUBLIC_IP
+              value: ""
+
+            # Optional: TURN server for WebRTC relay
+            # - name: TURN_SERVER_CREDENTIAL
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: antmedia-secret
+            #       key: turn-secret
+            # - name: TURN_SERVER_USERNAME
+            #   value: antmedia
+            # - name: TURN_SERVER_URL
+            #   value: turn:your-turn-server.example.com:3478
+
+          # ── Resource limits ────────────────────────────────────────────────
+          # AMS is CPU and memory hungry under load; tune to your node size.
+          # g6-standard-4 node: 4 vCPU / 8 GB — these are conservative base values.
+          resources:
+            requests:
+              cpu:    "500m"
+              memory: "1Gi"
+            limits:
+              cpu:    "3"
+              memory: "6Gi"
+
+          # ── Health checks ──────────────────────────────────────────────────
+          # AMS serves HTTP on 5080 once fully booted (can take 30-60 s).
+          startupProbe:
+            httpGet:
+              path: /
+              port: 5080
+            failureThreshold: 30    # 30 × 10 s = 5 minutes startup budget
+            periodSeconds:    10
+
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 5080
+            initialDelaySeconds: 10
+            periodSeconds:       20
+            failureThreshold:    3
+
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 5080
+            initialDelaySeconds: 10
+            periodSeconds:       10
+            failureThreshold:    3
+
+          # ── Volume mounts ──────────────────────────────────────────────────
+          volumeMounts:
+            # Persist recorded streams and VOD files across pod restarts.
+            # Remove if you use object storage (S3/Linode Object Storage) instead.
+            - name: ams-data
+              mountPath: /usr/local/antmedia/webapps/LiveApp/streams
+
+      volumes:
+        - name: ams-data
+          # Replace with a PVC for persistent storage, or emptyDir for ephemeral:
+          # persistentVolumeClaim:
+          #   claimName: ams-streams
+          emptyDir: {}

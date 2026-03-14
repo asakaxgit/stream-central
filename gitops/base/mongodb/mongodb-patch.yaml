@@ -1,0 +1,56 @@
+# ── Strategic Merge Patch for the upstream mongo Deployment ──────────────────
+# This file is applied on top of:
+#   https://raw.githubusercontent.com/ant-media/Scripts/master/kubernetes/ams-k8s-mongodb.yaml
+#
+# It adds:
+#   • MONGO_INITDB_* env vars pulled from the mongodb-auth Secret
+#   • Resource requests/limits
+#   • A persistent volume mount so data survives pod restarts
+#
+# The container name "mongodb" matches the upstream manifest.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo
+spec:
+  # Keep 1 replica in base; overlays can override this.
+  replicas: 1
+  template:
+    spec:
+      # Ensure the pod is rescheduled to a different node on failure.
+      restartPolicy: Always
+
+      containers:
+        - name: mongodb      # must match the upstream container name
+          env:
+            # MongoDB will create this root user on first start.
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mongodb-auth
+                  key: username
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mongodb-auth
+                  key: password
+            # Create an initial database for AMS on first boot.
+            - name: MONGO_INITDB_DATABASE
+              value: antmedia
+
+          resources:
+            requests:
+              cpu:    "250m"
+              memory: "512Mi"
+            limits:
+              cpu:    "1"
+              memory: "2Gi"
+
+          volumeMounts:
+            - name:      mongo-data
+              mountPath: /data/db    # standard MongoDB data directory
+
+      volumes:
+        - name: mongo-data
+          persistentVolumeClaim:
+            claimName: mongodb-data
